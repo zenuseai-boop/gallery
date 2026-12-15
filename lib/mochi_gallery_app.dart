@@ -1108,7 +1108,7 @@ class _MochiGalleryScreenState extends State<MochiGalleryScreen> with TickerProv
       final pin = snap['vaultPin'] as String?;
       if (pin != null && pin.length == 4) _vaultPin = pin;
       final sort = snap['sortMode'] as String?;
-      if (sort == 'capture' || sort == 'added') _sortMode = sort;
+      if (sort == 'capture' || sort == 'added') _sortMode = sort!;
       final cols = (snap['gridCols'] as num?)?.toInt();
       if (cols != null && (cols == 2 || cols == 3 || cols == 4)) _gridCols = cols;
       final filt = snap['libFilter'] as String?;
