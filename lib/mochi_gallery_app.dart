@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
@@ -213,8 +214,7 @@ class _SoftFluidShaderHost {
 class _SquishyTap extends StatefulWidget {
   final Widget child;
   final VoidCallback? onTap;
-  final VoidCallback? onLongPress;
-  const _SquishyTap({required this.child, this.onTap, this.onLongPress});
+  const _SquishyTap({required this.child, this.onTap});
 
   @override
   State<_SquishyTap> createState() => _SquishyTapState();
@@ -247,7 +247,6 @@ class _SquishyTapState extends State<_SquishyTap> with SingleTickerProviderState
       onTapUp: (_) => _release(),
       onTapCancel: _release,
       onTap: widget.onTap,
-      onLongPress: widget.onLongPress,
       child: AnimatedBuilder(
         animation: _ctrl,
         builder: (_, child) {
@@ -1153,7 +1152,7 @@ class _MochiGalleryScreenState extends State<MochiGalleryScreen> with TickerProv
       final pin = snap['vaultPin'] as String?;
       if (pin != null && pin.length == 4) _vaultPin = pin;
       final sort = snap['sortMode'] as String?;
-      if (sort == 'capture' || sort == 'added') _sortMode = sort;
+      if (sort == 'capture' || sort == 'added') _sortMode = sort!;
       final cols = (snap['gridCols'] as num?)?.toInt();
       if (cols != null && (cols == 2 || cols == 3 || cols == 4)) _gridCols = cols;
       final filt = snap['libFilter'] as String?;
