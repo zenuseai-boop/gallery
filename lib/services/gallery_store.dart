@@ -17,6 +17,10 @@ class GalleryStore {
   static bool get isDark => _p?.getBool('mg_is_dark') ?? true;
   static Future<void> setDark(bool v) async => _p?.setBool('mg_is_dark', v);
 
+  /// Default = false (Clean fast 120fps theme); true = Soft Fluid Glass theme.
+  static bool get isGlass => _p?.getBool('mg_is_glass') ?? false;
+  static Future<void> setGlass(bool v) async => _p?.setBool('mg_is_glass', v);
+
   static String get vaultPin => _p?.getString('mg_vault_pin') ?? '1234';
   static Future<void> setVaultPin(String pin) async => _p?.setString('mg_vault_pin', pin);
 

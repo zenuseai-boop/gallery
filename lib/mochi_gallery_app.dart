@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
@@ -25,6 +24,18 @@ import 'services/native_gallery_bridge.dart';
 /// ============================================================================
 
 enum GalleryMediaKind { photo, video }
+
+/// InheritedWidget controlling Clean (Default 120fps) vs Soft Fluid Glass across all screens & dialogs.
+class MochiStyleScope extends InheritedWidget {
+  final bool isGlass;
+  const MochiStyleScope({super.key, required this.isGlass, required super.child});
+
+  static bool isGlassOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<MochiStyleScope>()?.isGlass ?? false;
+
+  @override
+  bool updateShouldNotify(covariant MochiStyleScope oldWidget) => oldWidget.isGlass != isGlass;
+}
 
 class PhotoEditParams {
   double brightness; // -0.5 .. 0.6
@@ -314,6 +325,37 @@ class _SoftFluidGlassState extends State<_SoftFluidGlass> {
   Widget build(BuildContext context) {
     final isDark = widget.isDark;
     final br = widget.borderRadius;
+    final isGlass = MochiStyleScope.isGlassOf(context);
+
+    // V6 CLEAN THEME (DEFAULT — ZERO BACKDROP BLUR, ZERO SHADER, PURE 120FPS ON MOBILE!)
+    if (!isGlass) {
+      final cleanBg = widget.nestedInGlass
+          ? (isDark ? const Color(0xFF211E33) : const Color(0xFFF3F1FA))
+          : (isDark ? const Color(0xFF191727) : Colors.white);
+      final cleanBorder = isDark
+          ? Colors.white.withOpacity(widget.nestedInGlass ? 0.08 : 0.10)
+          : const Color(0xFF6C5CA8).withOpacity(0.13);
+      return Container(
+        padding: widget.padding,
+        decoration: BoxDecoration(
+          borderRadius: br,
+          gradient: widget.tintGradient,
+          color: widget.tintGradient == null ? cleanBg : null,
+          border: Border.all(color: cleanBorder, width: 1.0),
+          boxShadow: widget.nestedInGlass
+              ? null
+              : [
+                  BoxShadow(
+                    color: isDark ? const Color(0x52000000) : const Color(0x14221648),
+                    blurRadius: 18,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+        ),
+        child: widget.child,
+      );
+    }
+
     final radPx = br.topLeft.x;
 
     final body = RepaintBoundary(
@@ -756,8 +798,9 @@ class _DeviceMediaImageState extends State<_DeviceMediaImage> {
     return Image.memory(
       _bytes!,
       fit: BoxFit.cover,
+      cacheWidth: widget.fullRes ? null : 360,
       gaplessPlayback: true,
-      filterQuality: FilterQuality.medium,
+      filterQuality: widget.fullRes ? FilterQuality.medium : FilterQuality.low,
     );
   }
 }
@@ -945,12 +988,16 @@ class _GalleryArtPainter extends CustomPainter {
 /// ============================================================================
 class MochiGalleryScreen extends StatefulWidget {
   final bool isDark;
+  final bool isGlass;
   final VoidCallback onToggleTheme;
+  final ValueChanged<bool> onSetGlass;
 
   const MochiGalleryScreen({
     super.key,
     required this.isDark,
+    required this.isGlass,
     required this.onToggleTheme,
+    required this.onSetGlass,
   });
 
   @override
@@ -969,7 +1016,6 @@ class _MochiGalleryScreenState extends State<MochiGalleryScreen> with TickerProv
   GalleryItem? _wallpaperItem;
   late final AnimationController _radarCtrl;
   bool _hasDevicePerm = false;
-  bool _deviceMediaLoaded = false;
   // V3 Secret Gestures: Top Pull-Down & Hold = Hidden Album · Bottom Pull-Up & Hold = Trash Bin
   String? _secretDir; // 'top' | 'bottom'
   double _secretProgress = 0.0; // 0..1
@@ -1090,7 +1136,6 @@ class _MochiGalleryScreenState extends State<MochiGalleryScreen> with TickerProv
 
     setState(() {
       _items = realItems;
-      _deviceMediaLoaded = true;
       for (final a in realAlbums) {
         if (!_customAlbums.contains(a)) _customAlbums.add(a);
       }
@@ -1108,7 +1153,7 @@ class _MochiGalleryScreenState extends State<MochiGalleryScreen> with TickerProv
       final pin = snap['vaultPin'] as String?;
       if (pin != null && pin.length == 4) _vaultPin = pin;
       final sort = snap['sortMode'] as String?;
-      if (sort == 'capture' || sort == 'added') _sortMode = sort!;
+      if (sort == 'capture' || sort == 'added') _sortMode = sort;
       final cols = (snap['gridCols'] as num?)?.toInt();
       if (cols != null && (cols == 2 || cols == 3 || cols == 4)) _gridCols = cols;
       final filt = snap['libFilter'] as String?;
@@ -1219,8 +1264,6 @@ class _MochiGalleryScreenState extends State<MochiGalleryScreen> with TickerProv
       ];
 
   List<GalleryItem> get _visible => _items.where((m) => !m.isHidden && !m.isTrashed).toList();
-  List<GalleryItem> get _hidden => _items.where((m) => m.isHidden && !m.isTrashed).toList();
-  List<GalleryItem> get _trashed => _items.where((m) => m.isTrashed).toList();
 
   List<List<GalleryItem>> get _dupGroups {
     final map = <String, List<GalleryItem>>{};
@@ -1511,7 +1554,30 @@ class _MochiGalleryScreenState extends State<MochiGalleryScreen> with TickerProv
                             ),
                         Divider(height: 6, color: Colors.white.withOpacity(isDark ? 0.12 : 0.35)),
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+                          padding: const EdgeInsets.fromLTRB(10, 6, 10, 2),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Theme Style', style: TextStyle(color: sub, fontSize: 10.8, fontWeight: FontWeight.w700)),
+                              const SizedBox(height: 6),
+                              _SoftFluidSegmentedSwitch(
+                                isDark: isDark,
+                                height: 34,
+                                labels: const ['Clean', 'Glass'],
+                                selectedIndex: widget.isGlass ? 1 : 0,
+                                onChanged: (i) {
+                                  final wantGlass = i == 1;
+                                  if (wantGlass != widget.isGlass) {
+                                    widget.onSetGlass(wantGlass);
+                                    Navigator.pop(ctx);
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -1673,7 +1739,7 @@ class _MochiGalleryScreenState extends State<MochiGalleryScreen> with TickerProv
     final subCol = isDark ? const Color(0xFFB8B0D2) : const Color(0xFF5D5676);
 
     return Scaffold(
-      backgroundColor: isDark ? const Color(0xFF0A0814) : const Color(0xFFF3F2F8),
+      backgroundColor: isDark ? (widget.isGlass ? const Color(0xFF0A0814) : const Color(0xFF0B0A12)) : const Color(0xFFF3F2F8),
       body: Stack(
         children: [
           // Live Custom Wallpaper Layer ("Set as wallpaper" feature!)
@@ -1786,27 +1852,40 @@ class _MochiGalleryScreenState extends State<MochiGalleryScreen> with TickerProv
               ),
             ),
 
-          // V2 Progressive Feathered Top Blur (ShaderMask fades blur smoothly to 0 — ZERO sharp cutoff!)
+          // Top Header Scrim: Clean zero-blur gradient in Clean Theme, progressive feathered blur in Glass Theme!
           Positioned(
             top: 0, left: 0, right: 0, height: topPad + 84,
             child: IgnorePointer(
-              child: ShaderMask(
-                blendMode: BlendMode.dstIn,
-                shaderCallback: (rect) => const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Colors.black, Colors.black, Color(0x99000000), Colors.transparent],
-                  stops: [0.0, 0.48, 0.74, 1.0],
-                ).createShader(rect),
-                child: ClipRect(
-                  child: BackdropFilter(
-                    filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                    child: Container(
-                      color: isDark ? const Color(0xCC0A0814) : const Color(0xCCF3F2F8),
+              child: widget.isGlass
+                  ? ShaderMask(
+                      blendMode: BlendMode.dstIn,
+                      shaderCallback: (rect) => const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.black, Colors.black, Color(0x99000000), Colors.transparent],
+                        stops: [0.0, 0.48, 0.74, 1.0],
+                      ).createShader(rect),
+                      child: ClipRect(
+                        child: BackdropFilter(
+                          filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                          child: Container(
+                            color: isDark ? const Color(0xCC0A0814) : const Color(0xCCF3F2F8),
+                          ),
+                        ),
+                      ),
+                    )
+                  : DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: isDark
+                              ? const [Color(0xFF0B0A12), Color(0xEB0B0A12), Color(0x000B0A12)]
+                              : const [Color(0xFFF3F2F8), Color(0xEBF3F2F8), Color(0x00F3F2F8)],
+                          stops: const [0.0, 0.62, 1.0],
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-              ),
             ),
           ),
           // Floating Top Header Controls
@@ -2800,8 +2879,8 @@ class _Album3DDeckScreen extends StatefulWidget {
 
 class _Album3DDeckScreenState extends State<_Album3DDeckScreen> with SingleTickerProviderStateMixin {
   late final AnimationController _deckSpring;
-  static const _deckDesc = SpringDescription(mass: 1.0, stiffness: 250.0, damping: 23.0);
-  late String _cat = widget.initialCategory;
+  static const _deckDesc = SpringDescription(mass: 1.0, stiffness: 275.0, damping: 27.0);
+  late String _cat = widget.initialCategory == 'memories' ? 'photos' : widget.initialCategory;
   double _dragStartVal = 0.0;
   double _dragAccumDy = 0.0;
 
@@ -2820,35 +2899,139 @@ class _Album3DDeckScreenState extends State<_Album3DDeckScreen> with SingleTicke
   List<({String id, bool isItem, GalleryItem item, String title, String hdr, String b1, String b2, String sub})> _buildCards() {
     if (_cat == 'items') {
       return widget.items
+          .take(24)
           .map((m) => (
-                id: m.id, isItem: true, item: m, title: m.title,
+                id: 'item_${m.id}',
+                isItem: true,
+                item: m,
+                title: m.title,
                 hdr: widget.overrideTitle?.toUpperCase() ?? m.dateGroup.toUpperCase(),
-                b1: m.kind == GalleryMediaKind.video ? m.duration : '${m.sizeMb.toStringAsFixed(1)} MB',
+                b1: m.kind == GalleryMediaKind.video ? (m.duration.isEmpty ? 'Video' : m.duration) : '${m.sizeMb.toStringAsFixed(1)} MB',
                 b2: m.isWork ? 'Work' : m.album,
                 sub: '${m.dateStr} · ${m.location}',
               ))
           .toList();
     }
-    final all = <({String id, bool isItem, GalleryItem item, String title, String hdr, String b1, String b2, String sub})>[];
+
+    if (_cat == 'photos') {
+      return widget.items
+          .take(20)
+          .map((m) => (
+                id: 'photo_${m.id}',
+                isItem: true,
+                item: m,
+                title: m.title,
+                hdr: m.dateStr.toUpperCase().replaceAll(', 2026', ''),
+                b1: m.kind == GalleryMediaKind.video ? (m.duration.isEmpty ? 'Video' : m.duration) : '${m.sizeMb.toStringAsFixed(1)} MB',
+                b2: m.album,
+                sub: '${m.dateStr} · ${m.location}',
+              ))
+          .toList();
+    }
+
+    if (_cat == 'smart') {
+      final smartList = widget.items.where((m) => m.isWork || m.kind == GalleryMediaKind.video).toList();
+      final src = smartList.isNotEmpty ? smartList : widget.items;
+      return src
+          .take(16)
+          .map((m) => (
+                id: 'smart_${m.id}',
+                isItem: true,
+                item: m,
+                title: m.title,
+                hdr: m.kind == GalleryMediaKind.video ? 'VIDEO' : 'WORK',
+                b1: m.kind == GalleryMediaKind.video ? (m.duration.isEmpty ? 'Video' : m.duration) : '${m.sizeMb.toStringAsFixed(1)} MB',
+                b2: m.isWork ? 'Work Files' : 'Video Clip',
+                sub: '${m.dateStr} · ${m.location}',
+              ))
+          .toList();
+    }
+
+    // 'all': All non-empty albums + smart collections + recent highlights fallback so deck is ALWAYS richly swipeable!
+    final out = <({String id, bool isItem, GalleryItem item, String title, String hdr, String b1, String b2, String sub})>[];
+    final usedAlbums = <String>{};
     for (final name in widget.customAlbums) {
       final list = widget.items.where((m) => m.album == name).toList();
       if (list.isEmpty) continue;
-      final isWork = name.contains('Work');
-      if (_cat == 'smart' && !isWork) continue;
-      if (_cat == 'memories' && isWork) continue;
-      all.add((
-        id: 'album:$name', isItem: false, item: list.first, title: name,
-        hdr: list.first.dateStr.toUpperCase().replaceAll(', 2026', ''),
-        b1: '${list.length} Items', b2: isWork ? 'Work & Studio' : 'Album', sub: list.first.location,
+      usedAlbums.add(name);
+      final top = list.first;
+      out.add((
+        id: 'album:$name',
+        isItem: false,
+        item: top,
+        title: name,
+        hdr: top.dateStr.toUpperCase().replaceAll(', 2026', ''),
+        b1: '${list.length} Items',
+        b2: top.isWork ? 'Work & Studio' : 'Album',
+        sub: top.location,
       ));
     }
-    return all.isEmpty && widget.items.isNotEmpty
-        ? [(id: widget.items.first.id, isItem: true, item: widget.items.first, title: widget.items.first.title, hdr: 'GALLERY', b1: 'Featured', b2: 'Collection', sub: widget.items.first.location)]
-        : all;
+    // Also discover any real device album folders not yet in customAlbums
+    for (final m in widget.items) {
+      if (m.album.isNotEmpty && !usedAlbums.contains(m.album)) {
+        usedAlbums.add(m.album);
+        final cnt = widget.items.where((x) => x.album == m.album).length;
+        out.add((
+          id: 'album:${m.album}',
+          isItem: false,
+          item: m,
+          title: m.album,
+          hdr: m.dateStr.toUpperCase().replaceAll(', 2026', ''),
+          b1: '$cnt Items',
+          b2: 'Album',
+          sub: m.location,
+        ));
+      }
+    }
+    final vids = widget.items.where((m) => m.kind == GalleryMediaKind.video).toList();
+    if (vids.isNotEmpty) {
+      out.add((
+        id: 'videos',
+        isItem: false,
+        item: vids.first,
+        title: 'Videos',
+        hdr: 'VIDEOS',
+        b1: '${vids.length} Clips',
+        b2: 'Cinema',
+        sub: 'All device videos',
+      ));
+    }
+    final favs = widget.items.where((m) => m.isFavorite).toList();
+    if (favs.isNotEmpty) {
+      out.add((
+        id: 'favorites',
+        isItem: false,
+        item: favs.first,
+        title: 'Favorites',
+        hdr: 'FAVORITES',
+        b1: '${favs.length} Items',
+        b2: 'Pinned',
+        sub: 'Your favorite shots',
+      ));
+    }
+    // If device only has 1-2 folders (e.g., Screenshots only), append recent photos so 3D Deck always has rich stack cards!
+    if (out.length < 4) {
+      for (final m in widget.items.take(8)) {
+        out.add((
+          id: 'recent_${m.id}',
+          isItem: true,
+          item: m,
+          title: m.title,
+          hdr: m.dateStr.toUpperCase().replaceAll(', 2026', ''),
+          b1: m.kind == GalleryMediaKind.video ? (m.duration.isEmpty ? 'Video' : m.duration) : '${m.sizeMb.toStringAsFixed(1)} MB',
+          b2: m.album,
+          sub: m.location,
+        ));
+      }
+    }
+    return out;
   }
 
   void _animateTo(int target, int len, {double vel = 0.0}) {
-    if (len == 0) return;
+    if (len <= 1) {
+      _deckSpring.animateWith(SpringSimulation(_deckDesc, _deckSpring.value, 0.0, 0.0));
+      return;
+    }
     final clamped = target.clamp(0, len - 1).toDouble();
     _deckSpring.animateWith(SpringSimulation(_deckDesc, _deckSpring.value, clamped, vel));
   }
@@ -2856,29 +3039,50 @@ class _Album3DDeckScreenState extends State<_Album3DDeckScreen> with SingleTicke
   @override
   Widget build(BuildContext context) {
     final cards = _buildCards();
-    if (cards.isEmpty) return const Scaffold(backgroundColor: Color(0xFF06060A));
+    if (cards.isEmpty) {
+      return Scaffold(
+        backgroundColor: const Color(0xFF07070D),
+        body: SafeArea(
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('No items for 3D Deck yet', style: TextStyle(color: Colors.white70, fontSize: 15)),
+                const SizedBox(height: 12),
+                FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Back')),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     final topPad = MediaQuery.of(context).padding.top;
-    const catKeys = ['all', 'memories', 'smart'];
+    const catKeys = ['all', 'photos', 'smart'];
     final catIdx = math.max(0, catKeys.indexOf(_cat));
+    final maxIdx = math.max(0, cards.length - 1);
 
     return Scaffold(
-      backgroundColor: const Color(0xFF06060A),
+      backgroundColor: const Color(0xFF07070D),
       body: AnimatedBuilder(
         animation: _deckSpring,
         builder: (_, __) {
           final fIdx = _deckSpring.value;
-          final nearest = fIdx.round().clamp(0, cards.length - 1);
+          final nearest = fIdx.round().clamp(0, maxIdx);
           final cur = cards[nearest];
+
           return Stack(
             children: [
               Positioned(
-                top: topPad + 60, left: 40, right: 40,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 360),
-                  height: 200,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    boxShadow: [BoxShadow(color: cur.item.colorB.withOpacity(0.42), blurRadius: 90, spreadRadius: 24)],
+                top: topPad + 56, left: 40, right: 40,
+                child: IgnorePointer(
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 340),
+                    height: 180,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      boxShadow: [BoxShadow(color: cur.item.colorB.withOpacity(0.32), blurRadius: 84, spreadRadius: 18)],
+                    ),
                   ),
                 ),
               ),
@@ -2896,10 +3100,11 @@ class _Album3DDeckScreenState extends State<_Album3DDeckScreen> with SingleTicke
                               child: _SoftFluidSegmentedSwitch(
                                 isDark: true,
                                 neutralDroplet: true,
-                                labels: const ['All Albums', 'Memories', 'Work & AI'],
+                                labels: const ['All Albums', 'Photos', 'Work & Vid'],
                                 selectedIndex: catIdx,
                                 onChanged: (i) {
                                   setState(() => _cat = catKeys[i]);
+                                  _deckSpring.stop();
                                   _deckSpring.value = 0.0;
                                 },
                               ),
@@ -2907,41 +3112,52 @@ class _Album3DDeckScreenState extends State<_Album3DDeckScreen> with SingleTicke
                         ],
                       ),
                     ),
-                    Text(cur.hdr, style: const TextStyle(color: Colors.white, fontSize: 36, fontWeight: FontWeight.w900, letterSpacing: -1.0)),
-                    const SizedBox(height: 12),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      child: Text(
+                        cur.hdr,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontSize: 34, fontWeight: FontWeight.w900, letterSpacing: -0.8),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
                     Expanded(
-                      child: ClipRect(
-                        child: LayoutBuilder(
-                          builder: (_, box) => Padding(
-                            padding: const EdgeInsets.fromLTRB(18, 52, 18, 16),
-                            child: GestureDetector(
-                              onVerticalDragStart: (_) {
-                                _deckSpring.stop();
-                                _dragStartVal = _deckSpring.value.round().clamp(0, cards.length - 1).toDouble();
-                                _deckSpring.value = _dragStartVal;
-                                _dragAccumDy = 0.0;
-                              },
-                              onVerticalDragUpdate: (d) {
-                                _dragAccumDy += d.delta.dy;
-                                final delta = (-_dragAccumDy / 270.0).clamp(-1.05, 1.05);
-                                final raw = _dragStartVal + delta;
-                                final maxI = (cards.length - 1).toDouble();
-                                _deckSpring.value = raw < 0 ? raw * 0.24 : (raw > maxI ? maxI + (raw - maxI) * 0.24 : raw);
-                              },
-                              onVerticalDragEnd: (d) {
-                                final base = _dragStartVal.round();
-                                final moved = _deckSpring.value - base;
-                                final vel = -(d.primaryVelocity ?? 0.0) / 360.0;
-                                int target = base;
-                                if (moved > 0.20 || vel > 1.1) target = math.min(cards.length - 1, base + 1);
-                                else if (moved < -0.20 || vel < -1.1) target = math.max(0, base - 1);
-                                _animateTo(target, cards.length, vel: vel.clamp(-3.5, 3.5));
-                              },
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onVerticalDragStart: (_) {
+                          _deckSpring.stop();
+                          _dragStartVal = _deckSpring.value.round().clamp(0, maxIdx).toDouble();
+                          _deckSpring.value = _dragStartVal;
+                          _dragAccumDy = 0.0;
+                        },
+                        onVerticalDragUpdate: (d) {
+                          _dragAccumDy += d.delta.dy;
+                          final delta = (-_dragAccumDy / 250.0).clamp(-1.05, 1.05);
+                          final raw = _dragStartVal + delta;
+                          final maxF = maxIdx.toDouble();
+                          _deckSpring.value = raw < 0 ? raw * 0.24 : (raw > maxF ? maxF + (raw - maxF) * 0.24 : raw);
+                        },
+                        onVerticalDragEnd: (d) {
+                          final base = _dragStartVal.round();
+                          final moved = _deckSpring.value - base;
+                          final vel = -(d.primaryVelocity ?? 0.0) / 340.0;
+                          int target = base;
+                          if (moved > 0.18 || vel > 1.0) target = math.min(maxIdx, base + 1);
+                          else if (moved < -0.18 || vel < -1.0) target = math.max(0, base - 1);
+                          _animateTo(target, cards.length, vel: vel.clamp(-3.5, 3.5));
+                        },
+                        onVerticalDragCancel: () => _animateTo(_deckSpring.value.round(), cards.length),
+                        child: ClipRect(
+                          child: LayoutBuilder(
+                            builder: (_, box) => Padding(
+                              padding: const EdgeInsets.fromLTRB(18, 52, 18, 16),
                               child: Stack(
                                 clipBehavior: Clip.none,
                                 children: [
                                   for (int i = cards.length - 1; i >= 0; i--)
                                     Builder(
+                                      key: ValueKey<String>(cards[i].id),
                                       builder: (_) {
                                         final rel = i - fIdx;
                                         if (rel <= -1.02 || rel > 3.2) return const SizedBox.shrink();
@@ -2950,7 +3166,7 @@ class _Album3DDeckScreenState extends State<_Album3DDeckScreen> with SingleTicke
                                         final double ty = rel < 0 ? -p * (box.maxHeight + 48.0) : -rel * 17.0;
                                         final double sc = rel < 0 ? (1.0 - p * 0.05).clamp(0.90, 1.0) : (1.0 - rel * 0.062).clamp(0.78, 1.0);
                                         final double op = rel < 0 ? (p < 0.62 ? 1.0 : (1.0 - (p - 0.62) / 0.38).clamp(0.0, 1.0)) : (rel > 2.6 ? (1.0 - (rel - 2.6) / 0.6).clamp(0.0, 1.0) : 1.0);
-                                        final bool isFront = rel.abs() < 0.20;
+                                        final bool isFront = rel.abs() < 0.22;
                                         return Positioned.fill(
                                           child: IgnorePointer(
                                             ignoring: !isFront,
@@ -2961,66 +3177,80 @@ class _Album3DDeckScreenState extends State<_Album3DDeckScreen> with SingleTicke
                                                 child: Transform.scale(
                                                   alignment: Alignment.topCenter,
                                                   scale: sc,
-                                                child: ClipRRect(
-                                                  borderRadius: BorderRadius.circular(30),
-                                                  child: Stack(
-                                                    fit: StackFit.expand,
-                                                    children: [
-                                                      _GalleryArtwork(item: c.item),
-                                                      const DecoratedBox(
-                                                        decoration: BoxDecoration(
-                                                          gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x2E000000), Colors.transparent, Color(0xD4000000)], stops: [0.0, 0.36, 1.0]),
-                                                        ),
+                                                  child: GestureDetector(
+                                                    onTap: isFront ? () => c.isItem ? widget.onOpenItem(c.item) : widget.onOpenAlbum(c.id) : null,
+                                                    child: Container(
+                                                      decoration: BoxDecoration(
+                                                        borderRadius: BorderRadius.circular(30),
+                                                        border: Border.all(color: Colors.white.withOpacity(0.18), width: 1.1),
+                                                        boxShadow: const [BoxShadow(color: Color(0x88000000), blurRadius: 28, offset: Offset(0, 14))],
                                                       ),
-                                                      Positioned(
-                                                        top: 16, left: 16,
-                                                        child: Column(
-                                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                                          children: [_deckBadge(c.b1), const SizedBox(height: 6), _deckBadge(c.b2)],
-                                                        ),
-                                                      ),
-                                                      Positioned(
-                                                        left: 18, right: 18, bottom: 20,
-                                                        child: Row(
-                                                          crossAxisAlignment: CrossAxisAlignment.end,
+                                                      child: ClipRRect(
+                                                        borderRadius: BorderRadius.circular(29),
+                                                        child: Stack(
+                                                          fit: StackFit.expand,
                                                           children: [
-                                                            Expanded(
+                                                            _GalleryArtwork(item: c.item),
+                                                            if (rel > 0.15)
+                                                              DecoratedBox(
+                                                                decoration: BoxDecoration(color: Colors.black.withOpacity((rel * 0.18).clamp(0.0, 0.48))),
+                                                              ),
+                                                            const DecoratedBox(
+                                                              decoration: BoxDecoration(
+                                                                gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x2E000000), Colors.transparent, Color(0xD8000000)], stops: [0.0, 0.36, 1.0]),
+                                                              ),
+                                                            ),
+                                                            Positioned(
+                                                              top: 16, left: 16,
                                                               child: Column(
                                                                 crossAxisAlignment: CrossAxisAlignment.start,
+                                                                children: [_deckBadge(c.b1), const SizedBox(height: 6), _deckBadge(c.b2)],
+                                                              ),
+                                                            ),
+                                                            Positioned(
+                                                              left: 18, right: 18, bottom: 20,
+                                                              child: Row(
+                                                                crossAxisAlignment: CrossAxisAlignment.end,
                                                                 children: [
-                                                                  Text(c.title, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900)),
-                                                                  Text(c.sub, style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 12.2, fontWeight: FontWeight.w500)),
+                                                                  Expanded(
+                                                                    child: Column(
+                                                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                                                      children: [
+                                                                        Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 21, fontWeight: FontWeight.w900)),
+                                                                        Text(c.sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 12.2, fontWeight: FontWeight.w500)),
+                                                                      ],
+                                                                    ),
+                                                                  ),
+                                                                  if (isFront)
+                                                                    _SquishyTap(
+                                                                      onTap: () => c.isItem ? widget.onOpenItem(c.item) : widget.onOpenAlbum(c.id),
+                                                                      child: _SoftFluidGlass(
+                                                                        isDark: true,
+                                                                        borderRadius: BorderRadius.circular(999),
+                                                                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                                                                        child: const Text('Open', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12.6)),
+                                                                      ),
+                                                                    ),
                                                                 ],
                                                               ),
                                                             ),
-                                                            if (isFront)
-                                                              _SquishyTap(
-                                                                onTap: () => c.isItem ? widget.onOpenItem(c.item) : widget.onOpenAlbum(c.id),
-                                                                child: _SoftFluidGlass(
-                                                                  isDark: true,
-                                                                  borderRadius: BorderRadius.circular(999),
-                                                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-                                                                  child: const Text('Open', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12.6)),
-                                                                ),
-                                                              ),
                                                           ],
                                                         ),
                                                       ),
-                                                    ],
+                                                    ),
                                                   ),
                                                 ),
                                               ),
                                             ),
                                           ),
-                                        ),
-                                      );
-                                    },
-                                  ),
-                              ],
+                                        );
+                                      },
+                                    ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
                       ),
                     ),
                     Padding(
@@ -3056,7 +3286,7 @@ class _Album3DDeckScreenState extends State<_Album3DDeckScreen> with SingleTicke
 
   Widget _deckBadge(String txt) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-        decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), color: const Color(0x880E0C18), border: Border.all(color: const Color(0x38FFFFFF))),
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), color: const Color(0x9E0E0C18), border: Border.all(color: const Color(0x38FFFFFF))),
         child: Text(txt, style: const TextStyle(color: Colors.white, fontSize: 11.4, fontWeight: FontWeight.w700)),
       );
 }
