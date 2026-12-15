@@ -1,0 +1,53 @@
+name: Build & Release Mochi Gallery APK
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Bootstrap (flutter create + overlay + icons + patches)
+        run: |
+          chmod +x tool/bootstrap.sh tool/patch_platforms.py
+          ./tool/bootstrap.sh
+
+      - name: Analyze Dart code
+        run: flutter analyze --no-fatal-infos
+
+      - name: Build Release APK
+        run: flutter build apk --release
+
+      - name: Rename Release APK
+        run: cp build/app/outputs/flutter-apk/app-release.apk MochiGallery-release.apk
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mochi-gallery-release-apk
+          path: MochiGallery-release.apk
+
+      - name: Publish GitHub Release (on v* tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: MochiGallery-release.apk
+          generate_release_notes: true
